@@ -1,0 +1,33 @@
+// storage.h - append-only binary log
+
+#ifndef STORAGE_H
+#define STORAGE_H
+
+#include <stdint.h>
+#include <stddef.h>
+
+enum sensor_type {
+    SENSOR_DOOR = 1,
+    SENSOR_TEMP = 2,
+    SENSOR_SUPERVISOR = 3,  // process crash/restart events
+};
+
+struct record_header {
+    uint64_t timestamp;
+    uint8_t  sensor;
+    uint16_t length;    // payload bytes that follow the header
+    uint32_t checksum;  // covers header fields + payload
+};
+
+// Validates the log and truncates an incomplete trailing record.
+int storage_open(const char *path);
+
+int storage_append(enum sensor_type sensor, uint64_t timestamp,
+                   const char *payload);
+
+// Forces buffered records to disk (fsync).
+int storage_flush(void);
+
+void storage_close(void);
+
+#endif
