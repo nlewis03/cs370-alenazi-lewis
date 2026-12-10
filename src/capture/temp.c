@@ -96,6 +96,42 @@ int find_sensor_path(char *out_path, size_t out_path_size)
 //   or the read taking unexpectedly long) - that's the condition the retry
 //   logic in step 6 responds to.
 
+int read_temp(const char *path, double *out_temp)
+{
+    FILE *fp =fopen(path, "r");
+    if (fp == NULL) {
+        return -1; // file couldn't be opened, implies sensor disconnected or path is wrong
+    }
+
+    char line1[128];
+    char line2[128];
+
+    if (fgets(line1, sizeof(line1), fp) == NULL) {
+        fclose(fp);
+        return -1; // couldn't read the first line
+    }
+
+    if (fgets(line2,sizeof(line2), fp) == NULL) {
+        fclose(fp);
+        return -1; // couldn't read the second line
+    }
+
+    fclose(fp);
+
+    if (strstr(line1, "YES") == NULL) {
+        return -1;
+    }
+
+    char *t_pos = strstr(line2, "t=");
+    if (t_pos == NULL) {
+        return -1;
+    }
+
+    int millidegrees = atoi(t_pos + 2);
+    *out_temp = millidegrees / 1000.0;
+
+    return 0;
+}
 
 // ---------------------------------------------------------------------------
 // 5. Plausibility check
@@ -124,6 +160,9 @@ int find_sensor_path(char *out_path, size_t out_path_size)
 //   strftime it, print "<timestamp> Temp: <value>C" (or "<timestamp> Temp:
 //   unavailable" per step 6). Flush stdout like door_sensor.c does.
 
+void print_reading (double temp_c, int available) {
+    time_t 
+}
 // ---------------------------------------------------------------------------
 // 8. main()
 // ---------------------------------------------------------------------------
