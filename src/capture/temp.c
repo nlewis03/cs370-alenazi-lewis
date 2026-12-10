@@ -96,41 +96,58 @@ int find_sensor_path(char *out_path, size_t out_path_size)
 //   or the read taking unexpectedly long) - that's the condition the retry
 //   logic in step 6 responds to.
 
-int read_temp(const char *path, double *out_temp)
+#define LINE_SIZE 128
+
+static int read_temp(const char *path, long *millideg, char *why, size_t why_size)
 {
     FILE *fp =fopen(path, "r");
     if (fp == NULL) {
-        return -1; // file couldn't be opened, implies sensor disconnected or path is wrong
+        snprintf(why, why_size, "cannot open %s", path, sterror(errno));
+        return TEMP_FAIL; // file couldn't be opened, implies sensor disconnected or path is wrong
     }
 
-    char line1[128];
-    char line2[128];
+    char line1[LINE_SIZE];
+    char line2[LINE_SIZE];
+    int got_lines = fgets(line1, sizeof(line1), fp) != NULL &&
+                    fgets(line2, sizeof(line2), fp) != NULL;
+    
+    fclose(fp); // closed every attempt, the next read is a new convo
 
-    if (fgets(line1, sizeof(line1), fp) == NULL) {
-        fclose(fp);
-        return -1; // couldn't read the first line
+    if (!got_lines) {
+        snprintf(why, why_size, "w1_slave did not have two lines");
+        return TEMP_FAIL;
     }
-
-    if (fgets(line2,sizeof(line2), fp) == NULL) {
-        fclose(fp);
-        return -1; // couldn't read the second line
-    }
-
-    fclose(fp);
 
     if (strstr(line1, "YES") == NULL) {
-        return -1;
+        snprintf(why, why_size, "CRC check did not pass"  )
+        return TEMP_FAIL;
     }
 
     char *t_pos = strstr(line2, "t=");
     if (t_pos == NULL) {
-        return -1;
+        snprintf(why, why_size, "no t= value on line 2")
+        return TEMP_FAIL;
     }
 
-    int millidegrees = atoi(t_pos + 2);
-    *out_temp = millidegrees / 1000.0;
+    char *end = NULL;
+    errno = 0;
+    long millidegrees = strtol(t_pos + 2, &end, 10);
 
-    return 0;
+    if (end == t_pos + 2 || errno == ERANGE) {
+        snprintf(why, why_size, "t= value is not a whole number");
+        return TEMP_FAIL;
+    }
+    
+    while (*end == ' ' || *end == '\n' || *end == '\r') {
+        end++;
+    }
+    if(*end != '\0') {
+        snprintf(why, why_size, "t= value is not a whole number");
+        return TEMP_FAIL;
+    }
+    
+    *millideg= millidegrees;
+    return TEMP_OK;
 }
 
 // ---------------------------------------------------------------------------
@@ -160,9 +177,6 @@ int read_temp(const char *path, double *out_temp)
 //   strftime it, print "<timestamp> Temp: <value>C" (or "<timestamp> Temp:
 //   unavailable" per step 6). Flush stdout like door_sensor.c does.
 
-void print_reading (double temp_c, int available) {
-    time_t 
-}
 // ---------------------------------------------------------------------------
 // 8. main()
 // ---------------------------------------------------------------------------
