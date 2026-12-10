@@ -82,9 +82,40 @@ int storage_append(enum sensor_type sensor, uint64_t timestamp,
 // fsync the log so buffered records reach the SD card.
 int storage_flush(void)
 {
+    if (log_fd < 0) {
+        errno = EBADF;
+        return -1;
+    }
+    if (write_buffer_used == 0) {
+        return 0;
+    }
+
+    size _t written = 0;
+    while (written < write_buffer_used) {
+        ssize_t n = write(log_fd, write_buffer + written, write_buffer_used - written);
+        if (n < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            return -1;
+        }
+        written += (size-t) n;
+    }
+    write_buffer_used = 0;
+
+    if (fsync(log_fd) != 0) {
+        return -1;
+    }
+    return 0;
 }
 
 // Flush and close the log.
 void storage_close(void)
 {
+    if (log_fd < 0) {
+        return;
+    }
+    storage_flush();
+    close(log_fd);
+    log_fd=-1;
 }
