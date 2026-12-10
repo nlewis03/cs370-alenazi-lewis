@@ -5,9 +5,12 @@
 - Build: `make` (builds both `door_sensor` and `temp_sensor` from the top-level Makefile; `make door_sensor` or `make temp_sensor` builds one)
 - Clean: `make clean`
 - Run: `./door_sensor /dev/gpiochip0 17` (chip/line are placeholders — match actual Pi wiring); temp sensor run command TBD once `temp.c` is written
+- Door → hub: optional 3rd arg is the hub's Unix datagram socket path (`./door_sensor /dev/gpiochip0 17 /path/hub.sock`); proposed wire format in DESIGN.md Section 2
+- Simulated door (no GPIO, e.g. on a Mac): `make door_sensor_sim`, feeds `CLOSED`/`OPEN`/`ERROR` lines on stdin; events tagged `door-sim`
 - Dependencies (door sensor): `sudo apt install -y gcc make pkg-config libgpiod-dev gpiod`, then confirm `pkg-config --modversion libgpiod` reports 2.x
 - Dependencies (temp sensor, DS18B20/1-Wire): enable the `w1-gpio` overlay (`/boot/config.txt` or `/boot/firmware/config.txt`) and load `w1-gpio`/`w1-therm` kernel modules; no extra library needed — reads come from `/sys/bus/w1/devices/<id>/w1_slave`
-- Test: TODO — no automated test harness yet; see Evaluation Plan in DESIGN.md Section 6 for the manual fault-injection/timing tests to run before considering something done. For temp.c specifically, confirm it returns a plausible reading and handles a disconnected sensor without crashing before committing.
+- Test (door, simulated): `tests/door/run_sim_tests.sh` — Mac/Linux, no hardware; Pi/hardware tests still manual.
+- Test: TODO — no automated test harness for the rest yet; see Evaluation Plan in DESIGN.md Section 6 for the manual fault-injection/timing tests to run before considering something done. For temp.c specifically, confirm it returns a plausible reading and handles a disconnected sensor without crashing before committing.
 - `Makefile.door` is retired (commented out, kept for reference) — don't build from it anymore
 
 ## Hard Constraints

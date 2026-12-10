@@ -64,16 +64,40 @@ For example, if the temperature process stops, the door sensor should continue w
 
 This design should make the device more reliable during long periods of use.
 
+### Proposed door → hub protocol (v1, door reader only so far)
+
+This is a proposal from the door reader side. The hub doesn't exist yet, so the hub and temperature sensor should confirm or change it before we rely on it.
+
+- **Transport:** Unix domain socket, `SOCK_DGRAM`. The hub binds the socket path (removing a stale file left by a crash first). The reader sends with `sendto(..., MSG_DONTWAIT)` and never connects, so the hub's state never blocks or crashes the reader:
+  - *Missing or restarting hub:* the send fails immediately (`ENOENT`/`ECONNREFUSED`); the message is dropped and one stderr line is logged.
+  - *Stopped (stalled) hub:* nothing fails and nothing is logged. Messages wait in the socket queue and arrive late when the hub resumes; the hub can use `unix_time` and `seq` to see that they are old. In the Mac simulated test, the fake hub was stopped for 8 s and all 30 datagrams arrived after it resumed.
+  - *Full hub queue:* the send fails with `EAGAIN`/`ENOBUFS`; the message is dropped and one stderr line is logged. Not yet observed: the queue limit is 4096 bytes on macOS and `net.unix.max_dgram_qlen` messages on Linux, so this is pending a test on the Pi.
+- **Path:** passed as the reader's optional third argument (`./door_sensor /dev/gpiochip0 17 /path/to/hub.sock`). With no path the reader is standalone (stdout only).
+- **Message:** one ASCII line per datagram:
+
+      v1 <source> <seq> <unix_time> <state> <kind>
+      v1 door 7 1765300000 OPEN change
+
+  | Field | Meaning |
+  |---|---|
+  | `v1` | protocol version |
+  | `source` | `door` for real GPIO, `door-sim` for simulated input (never treat it as live) |
+  | `seq` | per-process counter starting at 1, incremented for every send attempt; a gap means messages were lost, a reset to 1 means the reader restarted |
+  | `unix_time` | wall-clock seconds when the message was made |
+  | `state` | `CLOSED`, `OPEN`, or `UNKNOWN` (no trustworthy reading: not debounced yet, or the GPIO read failed). A disconnected reed-switch wire is not a read error and is expected to read as `OPEN` (see §5) |
+  | `kind` | `change` when the debounced state changes, `heartbeat` for the periodic re-send |
+- **Heartbeat:** about every 2 seconds (scheduled on the monotonic clock, checked once per 50 ms poll) the reader re-sends its current state. A restarted hub learns the current state within about 2 s. If the hub hears nothing from the reader for longer than that (we suggest 3 missed heartbeats, about 6 s), it should show the door as unavailable instead of its last state.
+
 ## 3. Failure-Mode Table
 
 We know that problems can happen while the device is running, so we made a plan for detecting and handling them.
 
 | Problem | Detection | Recovery |
 |---|---|---|
-| Door sensor issue | No state change over implausibly long window, or read returns invalid value | Mark status as "uncertain", keep running |
+| Door sensor issue | No state change over implausibly long window, or read returns invalid value | Mark status as "uncertain", keep running. Implemented for GPIO read errors only: the door reader reports `UNKNOWN` until 3 good samples agree. The long-window check is not implemented. A disconnected reed-switch wire is expected to read as `OPEN` with the pull-up (see §5), pending verification on the Pi |
 | Temperature sensor failure | Read returns error/timeout | Retry once, then mark reading unavailable |
 | Sensor process crashes | Supervisor's waitpid detects exit | Supervisor restarts the process |
-| Hub stops receiving data | Missing updates past expected interval | Reconnect socket or restart hub |
+| Hub stops receiving data | Missing updates past expected interval (door heartbeat about every 2 s) | Restart hub; door reader needs no reconnect (datagrams to the socket path) and resends current state within about 2 s |
 | Storage becomes full | fwrite/fsync returns error | Stop logging that stream, alert via interface |
 | Power interruption | Startup validation finds incomplete trailing record | Truncate incomplete record, keep valid prior records |
 
