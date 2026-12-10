@@ -122,10 +122,62 @@ void handle_exit(pid_t pid, int status)
 // On shutdown, signal every child and wait for them to exit.
 void stop_children(void)
 {
-    
+    for (int i = 0; i < num_children; i++) {
+        if (children[i].pid > 0) {
+            kill(children[i].pid, SIGTERM);
+        }
+    }
+    for (int i = 0; i < num_children; i++) {
+        if (children[i].pid > 0) {
+            waitpid(children[i].pid, NULL, 0);
+        }
+    }
 }
 
 // Start the children, then wait for exits and restart until stopped.
 int main(int argc, char *argv[])
 {
+    if (argc != 2) {
+        fprintf(stderr, "Usage: %s /path/to/storage.log\n", argv[0]);
+        return 1;
+    }
+
+    if (storage_open(argv[1]) != 0) {
+        fprintf(stderr, "supervisor: could not open storage log %s\n", argv[1]);
+        return 1;
+    }
+
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = stop_program;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGTERM, &sa, NULL);
+
+    static char *door_argv[] = { (char *)"./door_sensor", (char *)"/dev/gpiochip0", (char *)"17", NULL };
+    static char *temp_argv[] = { (char *)"./temp_sensor", NULL };
+
+    children[num_children++] = (child_t){ "door", "./door_sensor", door_argv, -1, 0, 0 };
+    children[num_children++] = (child_t){ "temp", "./temp_sensor", temp_argv, -1, 0, 0 };
+
+    for (int i = 0; i < num_children; i++) {
+        children[i].pid = start_child(children[i].path, children[i].argv);
+        children[i].last_start = time(NULL);
+        fprintf(stderr, "supervisor: started %s (pid %d)\n", children[i].name, (int)children[i].pid);
+    }
+
+    while (running) {
+        int status;
+        pid_t pid = waitpid(-1, &status, 0);
+        if (pid < 0) {
+            if (errno == EINTR) continue;
+            break;   // ECHILD (no children left) or a real error
+        }
+        handle_exit(pid, status);
+    }
+
+    fprintf(stderr, "supervisor: shutting down\n");
+    stop_children();
+    storage_close();
+    return 0;
 }

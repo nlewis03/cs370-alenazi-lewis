@@ -7,7 +7,7 @@ TEMP_LDLIBS =
 
 .PHONY: all clean
 
-all: door_sensor temp_sensor hub
+all: door_sensor temp_sensor hub supervisor
 
 door_sensor: src/capture/door_sensor.c
 	$(CC) $(CFLAGS) -o $@ $< $(DOOR_LDLIBS)
@@ -30,5 +30,8 @@ temp_sensor_sim: src/capture/temp.c
 hub: src/hub/hub.c
 	$(CC) $(CFLAGS) -o $@ $<
 
+supervisor: src/supervisor/supervisor.c src/store/storage.c
+	$(CC) $(CFLAGS) -o $@ $^
+
 clean:
-	rm -f door_sensor door_sensor_sim temp_sensor temp_sensor_sim hub
+	rm -f door_sensor door_sensor_sim temp_sensor temp_sensor_sim hub supervisor

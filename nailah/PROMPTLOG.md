@@ -18,6 +18,9 @@ Summary of objectives: Storage
 Episode 4:
 Summary of objectives: Supervisor
 
-Episode 4: 
+Episode 5: 
 Summary of objectives: Initial Testing
 - 
+
+Episode 6:
+-
