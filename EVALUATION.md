@@ -46,3 +46,8 @@ Still pending on the Raspberry Pi: building `temp_sensor` with gcc, comparing re
 - Per-process CPU and memory usage over the 48-hour run.
 - Storage batching, synchronization, and recovery after an interrupted write.
 - Hardware fault detection and recovery, with excerpts from the raw logs.
+## Shared hub integration test
+
+I ran `tests/hub/run_e2e_sim_test.sh` on my Mac using the C hub and both simulated readers. The hub received a door OPEN event, a temperature of 4.250 C, an UNAVAILABLE temperature after the retry failed, and then a door CLOSED event. The test waited for each event in order and checked that the door reader stayed running. The final CLOSED event showed that the hub could still receive door updates after the temperature read failed.
+
+All 15 hub checks passed. The temperature suite also passed 12/12, and the door suite passed 13/13. This run used simulated inputs. Testing both physical sensors together on the Pi is still pending.

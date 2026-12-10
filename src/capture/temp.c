@@ -7,6 +7,8 @@
 #include <signal.h>
 #include <dirent.h>
 #include <ctype.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 
 // temp.c - DS18B20 temperature sensor capture (1-Wire via sysfs)
 //
@@ -23,6 +25,8 @@
 //              "<YYYY-MM-DD HH:MM:SS> temp: unavailable (<reason>)"
 //            ("temp-sim:" instead of "temp:" in the simulated build)
 //   stderr - retry notices, startup info and "Temp sensor stopped".
+//   hub    - only with --hub PATH: the same result as one protocol v1
+//            datagram (section 7b). Without --hub nothing else changes.
 
 // ---------------------------------------------------------------------------
 // 1. Includes (started above - add to this list as needed)
@@ -294,10 +298,87 @@ void print_reading(int available, long millideg, const char *reason)
 }
 
 // ---------------------------------------------------------------------------
+// 7b. Hub messages (optional, --hub PATH; protocol v1, DESIGN.md Section 2)
+// ---------------------------------------------------------------------------
+// - Same transport and rules as door_sensor.c's hub_send(): Unix datagram,
+//   sendto(..., MSG_DONTWAIT), never connect. A missing, restarting or full
+//   hub only loses that message; it never blocks or stops this reader.
+//   stderr gets one line when the hub's status changes, not one per send.
+// - One message per completed cycle, sent after the stdout line:
+//     v1 temp 17 1796870300 4250 reading         (millidegrees C)
+//     v1 temp 18 1796870302 UNAVAILABLE reading  (attempt and retry failed)
+//   The unavailable reason stays on stdout; the hub only needs the status.
+// - Copied from door_sensor.c for now so the door reader stays untouched;
+//   a shared hub client file can replace both copies later.
+
+static int hub_fd = -1;
+static struct sockaddr_un hub_addr;
+static unsigned long hub_seq = 0;
+static int hub_failing = 0;
+static int hub_last_errno = 0;
+
+static int hub_open(const char *path)
+{
+    size_t len = strlen(path);
+
+    if (len >= sizeof(hub_addr.sun_path)) {
+        fprintf(stderr, "%s: hub socket path too long: %s\n", SOURCE_NAME, path);
+        return -1;
+    }
+
+    hub_fd = socket(AF_UNIX, SOCK_DGRAM, 0);
+    if (hub_fd < 0) {
+        perror("Cannot create hub socket");
+        return -1;
+    }
+
+    memset(&hub_addr, 0, sizeof(hub_addr));
+    hub_addr.sun_family = AF_UNIX;
+    memcpy(hub_addr.sun_path, path, len + 1);
+    return 0;
+}
+
+// available == 0 sends UNAVAILABLE instead of a value.
+static void hub_send(int available, long millideg)
+{
+    if (hub_fd < 0) {
+        return;   // standalone: no --hub given
+    }
+
+    char value[24];
+    if (available) {
+        snprintf(value, sizeof(value), "%ld", millideg);
+    } else {
+        snprintf(value, sizeof(value), "UNAVAILABLE");
+    }
+
+    char msg[96];
+    int len = snprintf(msg, sizeof(msg), "v1 %s %lu %lld %s reading\n",
+                       SOURCE_NAME, ++hub_seq, (long long)time(NULL), value);
+
+    if (sendto(hub_fd, msg, (size_t)len, MSG_DONTWAIT,
+               (struct sockaddr *)&hub_addr, sizeof(hub_addr)) < 0) {
+        int err = errno;
+
+        if (!hub_failing || err != hub_last_errno) {
+            fprintf(stderr, "%s: hub unavailable (%s), continuing without it\n",
+                    SOURCE_NAME, strerror(err));
+        }
+        hub_failing = 1;
+        hub_last_errno = err;
+    } else if (hub_failing) {
+        fprintf(stderr, "%s: hub reachable again\n", SOURCE_NAME);
+        hub_failing = 0;
+    }
+}
+
+// ---------------------------------------------------------------------------
 // 8. main()
 // ---------------------------------------------------------------------------
-// - Real build:  ./temp_sensor [w1_slave path]   (no path = auto-discover)
-//   Simulated:   ./temp_sensor_sim < fixture-paths   (no arguments)
+// - Real build:  ./temp_sensor [--hub PATH] [w1_slave path]
+//                (no w1_slave path = auto-discover)
+//   Simulated:   ./temp_sensor_sim [--hub PATH] < fixture-paths
+//   --hub must come first. Without it both commands work exactly as before.
 // - Loop while running: one cycle = attempt, retry once if it failed, then
 //   print exactly one result.
 // - IMPORTANT: DS18B20 needs ~750ms per conversion at default 12-bit
@@ -312,31 +393,45 @@ void print_reading(int available, long millideg, const char *reason)
 int main(int argc, char *argv[])
 {
     const char *explicit_path = NULL;
+    const char *hub_path = NULL;
+    int arg = 1;
+
+    if (argc >= 3 && strcmp(argv[1], "--hub") == 0) {
+        hub_path = argv[2];
+        arg = 3;
+    }
 
 #ifdef TEMP_SIM
-    if (argc != 1) {
-        fprintf(stderr, "Usage: %s < file-of-w1_slave-paths\n", argv[0]);
+    if (arg != argc) {
+        fprintf(stderr, "Usage: %s [--hub PATH] < file-of-w1_slave-paths\n", argv[0]);
         fprintf(stderr, "Simulated: each stdin line is one read attempt.\n");
         return 1;
     }
     fprintf(stderr, "%s: SIMULATED input, fixture paths from stdin\n", SOURCE_NAME);
 #else
-    if (argc > 2) {
-        fprintf(stderr, "Usage: %s [w1_slave path]\n", argv[0]);
+    if (argc - arg > 1 || (arg < argc && argv[arg][0] == '-')) {
+        fprintf(stderr, "Usage: %s [--hub PATH] [w1_slave path]\n", argv[0]);
         fprintf(stderr, "Example: %s %s/28-00000abcdef0/w1_slave\n",
                 argv[0], W1_BASE_PATH);
         fprintf(stderr, "With no path, scans %s for a 28-* device.\n",
                 W1_BASE_PATH);
         return 1;
     }
-    if (argc == 2) {
-        explicit_path = argv[1];
+    if (arg < argc) {
+        explicit_path = argv[arg];
         fprintf(stderr, "%s: reading %s\n", SOURCE_NAME, explicit_path);
     } else {
         fprintf(stderr, "%s: auto-discovering DS18B20 under %s\n",
                 SOURCE_NAME, W1_BASE_PATH);
     }
 #endif
+
+    if (hub_path != NULL) {
+        if (hub_open(hub_path) < 0) {
+            return 1;
+        }
+        fprintf(stderr, "%s: sending results to hub %s\n", SOURCE_NAME, hub_path);
+    }
 
     struct sigaction action;
     memset(&action, 0, sizeof(action));
@@ -374,11 +469,13 @@ int main(int argc, char *argv[])
 
         if (result == TEMP_OK) {
             print_reading(1, millideg, NULL);
+            hub_send(1, millideg);
         } else {
             char reason[1300];
             snprintf(reason, sizeof(reason), "%s; retry failed: %s",
                      why, retry_why);
             print_reading(0, 0, reason);
+            hub_send(0, 0);
         }
 
 #ifndef TEMP_SIM
@@ -386,6 +483,10 @@ int main(int argc, char *argv[])
             sleep(POLL_INTERVAL_SECONDS);   // returns early on SIGINT/SIGTERM
         }
 #endif
+    }
+
+    if (hub_fd >= 0) {
+        close(hub_fd);
     }
 
     fprintf(stderr, "Temp sensor stopped\n");

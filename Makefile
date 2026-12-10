@@ -7,7 +7,7 @@ TEMP_LDLIBS =
 
 .PHONY: all clean
 
-all: door_sensor temp_sensor
+all: door_sensor temp_sensor hub
 
 door_sensor: src/capture/door_sensor.c
 	$(CC) $(CFLAGS) -o $@ $< $(DOOR_LDLIBS)
@@ -25,5 +25,10 @@ temp_sensor: src/capture/temp.c
 temp_sensor_sim: src/capture/temp.c
 	$(CC) $(CFLAGS) -DTEMP_SIM -o $@ $<
 
+# Shared hub: receives door and temp protocol v1 datagrams on one Unix
+# datagram socket (sensor integration). No extra libraries.
+hub: src/hub/hub.c
+	$(CC) $(CFLAGS) -o $@ $<
+
 clean:
-	rm -f door_sensor door_sensor_sim temp_sensor temp_sensor_sim
+	rm -f door_sensor door_sensor_sim temp_sensor temp_sensor_sim hub

@@ -64,29 +64,33 @@ For example, if the temperature process stops, the door sensor should continue w
 
 This design should make the device more reliable during long periods of use.
 
-### Proposed door → hub protocol (v1, door reader only so far)
+### Sensor → hub protocol (v1, door and temperature)
 
-This is a proposal from the door reader side. The hub doesn't exist yet, so the hub and temperature sensor should confirm or change it before we rely on it.
+The door reader proposed this format. The first shared hub (`src/hub/hub.c`, sensor integration) now receives it from both readers on one socket. Nailah should still confirm the temperature message, since `temp.c` is hers.
 
-- **Transport:** Unix domain socket, `SOCK_DGRAM`. The hub binds the socket path (removing a stale file left by a crash first). The reader sends with `sendto(..., MSG_DONTWAIT)` and never connects, so the hub's state never blocks or crashes the reader:
+- **Transport:** Unix domain socket, `SOCK_DGRAM`. The hub binds the socket path. If something is already there, it removes it only if it is a stale socket (no process bound: `connect()` gives `ECONNREFUSED`). It refuses to start, leaving the path intact, if the path is an ordinary file or another hub is bound to it. On shutdown it removes only the socket it created. The reader sends with `sendto(..., MSG_DONTWAIT)` and never connects, so the hub's state never blocks or crashes the reader:
   - *Missing or restarting hub:* the send fails immediately (`ENOENT`/`ECONNREFUSED`); the message is dropped and one stderr line is logged.
   - *Stopped (stalled) hub:* nothing fails and nothing is logged. Messages wait in the socket queue and arrive late when the hub resumes; the hub can use `unix_time` and `seq` to see that they are old. In the Mac simulated test, the fake hub was stopped for 8 s and all 30 datagrams arrived after it resumed.
   - *Full hub queue:* the send fails with `EAGAIN`/`ENOBUFS`; the message is dropped and one stderr line is logged. Not yet observed: the queue limit is 4096 bytes on macOS and `net.unix.max_dgram_qlen` messages on Linux, so this is pending a test on the Pi.
-- **Path:** passed as the reader's optional third argument (`./door_sensor /dev/gpiochip0 17 /path/to/hub.sock`). With no path the reader is standalone (stdout only).
+- **Path:** the door reader's optional third argument (`./door_sensor /dev/gpiochip0 17 /path/to/hub.sock`); the temp reader's optional first argument `--hub PATH` (`./temp_sensor --hub /path/to/hub.sock`). With no path each reader is standalone (stdout only).
 - **Message:** one ASCII line per datagram:
 
       v1 <source> <seq> <unix_time> <state> <kind>
       v1 door 7 1765300000 OPEN change
+      v1 temp 3 1765300002 4250 reading
+      v1 temp 4 1765300004 UNAVAILABLE reading
 
   | Field | Meaning |
   |---|---|
   | `v1` | protocol version |
-  | `source` | `door` for real GPIO, `door-sim` for simulated input (never treat it as live) |
+  | `source` | `door` for real GPIO, `door-sim` for simulated input; `temp` for the real DS18B20, `temp-sim` for fixture input (never treat `-sim` as live) |
   | `seq` | per-process counter starting at 1, incremented for every send attempt; a gap means messages were lost, a reset to 1 means the reader restarted |
   | `unix_time` | wall-clock seconds when the message was made |
   | `state` | `CLOSED`, `OPEN`, or `UNKNOWN` (no trustworthy reading: not debounced yet, or the GPIO read failed). A disconnected reed-switch wire is not a read error and is expected to read as `OPEN` (see §5) |
-  | `kind` | `change` when the debounced state changes, `heartbeat` for the periodic re-send |
-- **Heartbeat:** about every 2 seconds (scheduled on the monotonic clock, checked once per 50 ms poll) the reader re-sends its current state. A restarted hub learns the current state within about 2 s. If the hub hears nothing from the reader for longer than that (we suggest 3 missed heartbeats, about 6 s), it should show the door as unavailable instead of its last state.
+  | `state` (temp) | temperature in whole millidegrees Celsius (`4250` = 4.250 °C, `-1250` = −1.250 °C), or `UNAVAILABLE` when the attempt and its retry both failed. The reason stays on the reader's stdout |
+  | `kind` | door: `change` when the debounced state changes, `heartbeat` for the periodic re-send; temp: `reading` (one per completed cycle) |
+- **Heartbeat:** about every 2 seconds (scheduled on the monotonic clock, checked once per 50 ms poll) the reader re-sends its current state. A restarted hub learns the current state within about 2 s. If the hub hears nothing from the reader for longer than that (we suggest 3 missed heartbeats, about 6 s), it should show the door as unavailable instead of its last state. The temp reader has no separate heartbeat: it sends one `reading` per ~2 s cycle.
+- **Hub (`./hub /path/to/hub.sock`):** checks every field of each message and prints one timestamped stdout line per accepted message (`hub: [SIMULATED] temp-sim #1 4.250 C`); `-sim` sources are tagged `[SIMULATED]`. Malformed messages are reported on stderr as `rejected` and the hub keeps running. It keeps no current state, so it cannot show an old reading as current. Not implemented yet: storage, marking a source unavailable after missed messages, and seq-gap reports.
 
 ### Temperature reader (current state)
 
@@ -94,8 +98,8 @@ This is a proposal from the door reader side. The hub doesn't exist yet, so the 
 
 - **Each read:** the file is opened fresh. Both lines must be complete. Line 1 must end with the driver's CRC status `YES`. Line 2's `t=` must be a whole integer in millidegrees Celsius (`t=4250` is 4.250 °C).
 - **Retry:** if a read fails, the reader retries once right away (the kernel read already waits about 750 ms for the conversion). If the retry also fails, the cycle is reported as `unavailable` with the reason. The reader does not keep the last value, so it cannot show it as current.
-- **Output:** for now it writes to stdout only, one timestamped line per cycle about every 2 seconds (`temp: 4.250 C` or `temp: unavailable (<reason>)`). Retry notices and the shutdown message go to stderr. The simulated build (`temp_sensor_sim`) labels every line `temp-sim`.
-- **Pending:** sending temperature readings to the hub (the door protocol above may be reused), and the fridge-specific range check (proposed −30 to +50 °C, not applied until Nailah confirms it).
+- **Output:** one timestamped stdout line per cycle about every 2 seconds (`temp: 4.250 C` or `temp: unavailable (<reason>)`). Retry notices and the shutdown message go to stderr. With `--hub PATH`, the same result is also sent to the hub as one `reading` message (see the protocol above); without it, the reader works exactly as before. The simulated build (`temp_sensor_sim`) labels every line `temp-sim`.
+- **Pending:** the fridge-specific range check (proposed −30 to +50 °C, not applied until Nailah confirms it).
 
 ## 3. Failure-Mode Table
 
@@ -178,6 +182,8 @@ I am using VS Code to write the program. It reads the GPIO input, checks whether
 I also created a Makefile and instructions so Nailah can compile and test my code on the Raspberry Pi.
 
 After the door sensor is working, I will help connect it to the main system and test it with the temperature sensor.
+
+Sensor integration: I wrote the first shared hub (`src/hub/hub.c`), which receives door and temperature messages on one socket, and the temperature reader's optional `--hub` sending. The temperature reader itself, storage, the supervisor and the interface remain Nailah's parts below.
 
 ### Nailah's Part
 
