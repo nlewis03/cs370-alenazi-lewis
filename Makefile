@@ -33,5 +33,8 @@ hub: src/hub/hub.c
 supervisor: src/supervisor/supervisor.c src/store/storage.c
 	$(CC) $(CFLAGS) -o $@ $^
 
+interface: src/interface/interface.c src/store/storage.c
+	$(CC) $(CFLAGS) -o $@ $^
+
 clean:
-	rm -f door_sensor door_sensor_sim temp_sensor temp_sensor_sim hub supervisor
+	rm -f door_sensor door_sensor_sim temp_sensor temp_sensor_sim hub supervisor interface
