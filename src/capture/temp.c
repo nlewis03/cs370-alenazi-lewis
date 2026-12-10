@@ -4,6 +4,8 @@
 #include <unistd.h>
 #include <time.h>
 #include <errno.h>
+#include <signal.h>
+#include <dirent.h>
 
 // temp.c - DS18B20 temperature sensor capture (1-Wire via sysfs)
 //
@@ -25,6 +27,14 @@
 // - volatile sig_atomic_t running flag + signal handler, same pattern as
 //   door_sensor.c's stop_program(). Keep the loop interruptible.
 
+static volatile sig_atomic_t running = 1;
+
+void stop_program(int signal_number)
+{
+    (void)signal_number ; // to prevent unused parameter warnings
+    running = 0;
+}
+
 // ---------------------------------------------------------------------------
 // 3. Locate the DS18B20 device directory
 // ---------------------------------------------------------------------------
@@ -38,6 +48,35 @@
 // - Build the full path to that device's `w1_slave` file.
 // - Decide what argv should look like for this program (document it in a
 //   usage message, same style as door_sensor.c's "Usage: %s ..." message).
+
+#define W1_BASE_PATH "/sys/bus/w1/devices"
+
+int find_sensor_path(char *out_path, size_t out_path_size)
+{
+    DIR *dir = opendir(W1_BASE_PATH);
+    if (dir == NULL) {
+        return -1; // base folder doesn't exist or can't be read
+    }
+
+    struct dirent *entry;
+    int found = 0;
+
+    while ((entry = readdir (dir)) != NULL) {
+        if (strncmp(entry->d_name, "28-", 3) ==0) {
+            snprintf(out_path, out_path_size, "%s/%s/w1_slave", W1_BASE_PATH, entry->d_name);
+            found = 1;
+            break; // identified first match, stopping
+        }
+    }
+
+    closedir(dir);
+
+    if (!found) {
+        return -1; // no sensor detected
+    }
+
+    return 0;
+}
 
 // ---------------------------------------------------------------------------
 // 4. Read one raw sample from w1_slave
@@ -56,6 +95,7 @@
 //   failure-mode table (file open fails, CRC says NO, t= missing/unparsable,
 //   or the read taking unexpectedly long) - that's the condition the retry
 //   logic in step 6 responds to.
+
 
 // ---------------------------------------------------------------------------
 // 5. Plausibility check

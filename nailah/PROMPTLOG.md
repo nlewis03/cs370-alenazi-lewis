@@ -1,8 +1,14 @@
-Episode 1
+Episode 1: Setup/Overall Structuring
 - Set up the Repo Structure
 - Edited DESIGN.md, used Claude to edit failure-mode table
 - Utilized Claude to write skeleton for CLAUDE.md file and made edits where needed
 - ^ My partner created a Makefile that only worked for door_sensor.c. A note that Claude left by the build command on CLAUDE.md prompted me to ask Claude about how much of his program can be used in the top-level one that I initially created. It then consolidated some of that code into the top-level Makefile.
 
-Episode 2
-- Began implementing temp.c
+Episode 2: Temp.c
+- Began implementing temp.c, Asked Claude to help me formulate a skeleton to outline tasks
+- Step 2: Asked for clarity on why the skeleton suggested I use volatile sig_atomic_t rather than int for the flag
+- Step 3: Consulted Claude on whether or not it made more sense to take the path as a command line arg or scan for an entry starting with 28-, in an effort to leave less room for error. Claude suggested that I can for the 28- entry by default.
+- 
+
+Episode 3
+- 
