@@ -30,4 +30,9 @@ int storage_flush(void);
 
 void storage_close(void);
 
+// calls fn once for every valid record in the log at path in order 
+typedef void (*storage_record_fn)(uint64_t timestamp, enum sensor_type sensor,
+                                   const char *payload, void *user_data);
+int storage_for_each(const char *path, storage_record_fn fn, void *user_data);
+
 #endif

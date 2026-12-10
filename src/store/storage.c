@@ -222,3 +222,54 @@ void storage_close(void)
     close(log_fd);
     log_fd=-1;
 }
+
+// Calls fn once for every valid record in the log at path, oldest first.
+// Uses its own read-only fd, so log_fd is untouched. Stops at the first
+// incomplete or corrupted record, same rule as validate_log, but never truncates.
+int storage_for_each(const char *path, storage_record_fn fn, void *user_data)
+{
+    if (fn == NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) {
+        return -1;
+    }
+
+    for (;;) {
+        struct record_header header;
+        ssize_t n = read_fully(fd, &header, sizeof(header));
+        if (n < 0) {
+            close(fd);
+            return -1;
+        }
+        if (n < (ssize_t)sizeof(header)) {
+            break;   // end of log, or incomplete trailing header
+        }
+        if (header.length > MAX_PAYLOAD) {
+            break;   // not a size we'd ever actually write - corrupt
+        }
+
+        char payload[MAX_PAYLOAD + 1];
+        n = read_fully(fd, payload, header.length);
+        if (n < 0) {
+            close(fd);
+            return -1;
+        }
+        if (n < (ssize_t)header.length) {
+            break;   // incomplete trailing payload
+        }
+
+        if (checksum(&header, payload) != header.checksum) {
+            break;   // corrupted record
+        }
+
+        payload[header.length] = '\0';   // terminator isn't stored on disk
+        fn(header.timestamp, (enum sensor_type)header.sensor, payload, user_data);
+    }
+
+    close(fd);
+    return 0;
+}
