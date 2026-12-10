@@ -6,6 +6,8 @@
 #include <errno.h>
 #include <signal.h>
 #include <dirent.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 
 // temp.c - DS18B20 temperature sensor capture (1-Wire via sysfs)
 //
@@ -20,6 +22,16 @@
 // ---------------------------------------------------------------------------
 // - signal.h for graceful shutdown on SIGINT/SIGTERM, same as door_sensor.c.
 // - No gpiod.h here - this sensor is not a gpiod line.
+
+#ifdef TEMP_SIM
+#define SOURCE_NAME "temp-sim"
+#else
+#define SOURCE_NAME "temp"
+#endif
+
+#define TEMP_OK 0
+#define TEMP_FAIL -1
+#define TEMP_END -2 // simulated input
 
 // ---------------------------------------------------------------------------
 // 2. Global shutdown flag
@@ -102,7 +114,7 @@ static int read_temp(const char *path, long *millideg, char *why, size_t why_siz
 {
     FILE *fp =fopen(path, "r");
     if (fp == NULL) {
-        snprintf(why, why_size, "cannot open %s", path, sterror(errno));
+        snprintf(why, why_size, "cannot open %s: %s", path, sterror(errno));
         return TEMP_FAIL; // file couldn't be opened, implies sensor disconnected or path is wrong
     }
 
@@ -137,15 +149,14 @@ static int read_temp(const char *path, long *millideg, char *why, size_t why_siz
         snprintf(why, why_size, "t= value is not a whole number");
         return TEMP_FAIL;
     }
-    
     while (*end == ' ' || *end == '\n' || *end == '\r') {
         end++;
     }
-    if(*end != '\0') {
+    if (*end != '\0') {
         snprintf(why, why_size, "t= value is not a whole number");
         return TEMP_FAIL;
     }
-    
+
     *millideg= millidegrees;
     return TEMP_OK;
 }
@@ -160,6 +171,9 @@ static int read_temp(const char *path, long *millideg, char *why, size_t why_siz
 //   bytes weren't corrupted in transit, plausibility says the *value*
 //   makes sense for this application.
 
+#define TEMP_MIN_MILLIDEG (-30000) // -30 C
+#define TEMP_MAX_MILLIDEG (50000) // +50 C
+
 // ---------------------------------------------------------------------------
 // 6. Retry-once-then-unavailable logic
 // ---------------------------------------------------------------------------
@@ -169,7 +183,17 @@ static int read_temp(const char *path, long *millideg, char *why, size_t why_siz
 // - Decide how "unavailable" gets communicated downstream (a sentinel
 //   value? a separate status field? whatever the storage layer/interface
 //   expects to receive from this process).
-
+static int plausible(long millideg, char *why, size_t why_size)
+{
+    if (millideg < TEMP_MIN_MILLIDEG || millideg > TEMP_MAX_MILLIDEG) {
+        snprintf(why, why_size
+                "implausible reading %.3f C (outside of %.0f..%.0f C)",
+                millideg / 1000.0,
+                TEMP_MIN_MILLIDEG / 1000.0, TEMP_MAX_MILLIDEG / 1000.0);
+        return 0;
+    }
+    return 1;
+}
 // ---------------------------------------------------------------------------
 // 7. print_reading() - timestamped output
 // ---------------------------------------------------------------------------
