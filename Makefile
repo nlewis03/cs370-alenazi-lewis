@@ -1,7 +1,7 @@
 CC = gcc
 CFLAGS = -std=c17 -Wall -Wextra -Werror -D_DEFAULT_SOURCE
 
-# Door sensor needs libgpiod; temp sensor (I2C/1-Wire) does not.
+# Door sensor needs libgpiod; temp sensor (DS18B20, 1-Wire via sysfs) does not.
 DOOR_LDLIBS = -lgpiod
 TEMP_LDLIBS =
 
@@ -20,5 +20,10 @@ door_sensor_sim: src/capture/door_sensor.c
 temp_sensor: src/capture/temp.c
 	$(CC) $(CFLAGS) -o $@ $< $(TEMP_LDLIBS)
 
+# Simulated temp input: each stdin line is a w1_slave fixture path (no
+# 1-Wire bus needed). Results are tagged temp-sim. Not part of `all`.
+temp_sensor_sim: src/capture/temp.c
+	$(CC) $(CFLAGS) -DTEMP_SIM -o $@ $<
+
 clean:
-	rm -f door_sensor door_sensor_sim temp_sensor
+	rm -f door_sensor door_sensor_sim temp_sensor temp_sensor_sim

@@ -4,13 +4,16 @@
 
 - Build: `make` (builds both `door_sensor` and `temp_sensor` from the top-level Makefile; `make door_sensor` or `make temp_sensor` builds one)
 - Clean: `make clean`
-- Run: `./door_sensor /dev/gpiochip0 17` (chip/line are placeholders — match actual Pi wiring); temp sensor run command TBD once `temp.c` is written
+- Run: `./door_sensor /dev/gpiochip0 17` (chip/line are placeholders — match actual Pi wiring)
+- Run (temp): `./temp_sensor` auto-discovers the first `28-*` device under `/sys/bus/w1/devices`; `./temp_sensor /path/to/w1_slave` reads one specific device. One timestamped result per ~2 s cycle on stdout (`temp: 4.250 C` or `temp: unavailable (<reason>)`); retry notices and shutdown message on stderr. Output goes to stdout only — no hub delivery yet
 - Door → hub: optional 3rd arg is the hub's Unix datagram socket path (`./door_sensor /dev/gpiochip0 17 /path/hub.sock`); proposed wire format in DESIGN.md Section 2
 - Simulated door (no GPIO, e.g. on a Mac): `make door_sensor_sim`, feeds `CLOSED`/`OPEN`/`ERROR` lines on stdin; events tagged `door-sim`
+- Simulated temp (no 1-Wire, e.g. on a Mac): `make temp_sensor_sim`, feeds one `w1_slave` fixture path per stdin line (one line = one read attempt); results tagged `temp-sim`. Fixtures in `tests/temp/fixtures/` are hand-written, not sensor output
 - Dependencies (door sensor): `sudo apt install -y gcc make pkg-config libgpiod-dev gpiod`, then confirm `pkg-config --modversion libgpiod` reports 2.x
 - Dependencies (temp sensor, DS18B20/1-Wire): enable the `w1-gpio` overlay (`/boot/config.txt` or `/boot/firmware/config.txt`) and load `w1-gpio`/`w1-therm` kernel modules; no extra library needed — reads come from `/sys/bus/w1/devices/<id>/w1_slave`
 - Test (door, simulated): `tests/door/run_sim_tests.sh` — Mac/Linux, no hardware; Pi/hardware tests still manual.
-- Test: TODO — no automated test harness for the rest yet; see Evaluation Plan in DESIGN.md Section 6 for the manual fault-injection/timing tests to run before considering something done. For temp.c specifically, confirm it returns a plausible reading and handles a disconnected sensor without crashing before committing.
+- Test (temp, simulated): `tests/temp/run_sim_tests.sh` — Mac/Linux, no hardware; builds `temp_sensor` and `temp_sensor_sim`, then checks parsing, retry-once and unavailable output.
+- Test: TODO — no automated test harness for the rest yet; see Evaluation Plan in DESIGN.md Section 6 for the manual fault-injection/timing tests to run before considering something done. For temp.c specifically, confirm on the Pi that it returns a plausible reading and handles a disconnected sensor without crashing — the simulated suite does not cover these.
 - `Makefile.door` is retired (commented out, kept for reference) — don't build from it anymore
 
 ## Hard Constraints
@@ -51,6 +54,7 @@ Keep this in sync with DESIGN.md Section 7 (Ownership Map) when responsibilities
 
 ## Open Items
 
-- `temp_sensor` target builds against an empty `src/capture/temp.c` until that file has real code — expected to fail to link until then.
+- Temp reader: fridge-specific plausibility range (proposed −30 to +50 °C) not applied yet — waiting on Nailah; no range check exists. Temp → hub delivery not implemented (stdout only).
+- Temp reader not yet built with real gcc on the Pi (Mac `gcc` is clang) or tested against the physical sensor.
 - `TEMP_LDLIBS` in the Makefile is correctly empty — DS18B20 is read via sysfs (`/sys/bus/w1/devices`), not a library. Leave it empty unless that approach changes.
-- No test harness yet — formalize DESIGN.md Section 6's manual tests into scripts as components are built.
+- Door and temperature readers each have a simulated test suite (`tests/door/run_sim_tests.sh`, `tests/temp/run_sim_tests.sh`). Full-system tests (hub, storage, supervisor) and hardware tests on the Pi are still pending — formalize DESIGN.md Section 6's manual tests into scripts as components are built.

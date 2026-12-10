@@ -88,6 +88,15 @@ This is a proposal from the door reader side. The hub doesn't exist yet, so the 
   | `kind` | `change` when the debounced state changes, `heartbeat` for the periodic re-send |
 - **Heartbeat:** about every 2 seconds (scheduled on the monotonic clock, checked once per 50 ms poll) the reader re-sends its current state. A restarted hub learns the current state within about 2 s. If the hub hears nothing from the reader for longer than that (we suggest 3 missed heartbeats, about 6 s), it should show the door as unavailable instead of its last state.
 
+### Temperature reader (current state)
+
+`src/capture/temp.c` reads the DS18B20 through the kernel's `w1_slave` file. Run `./temp_sensor` to find the first `28-*` device under `/sys/bus/w1/devices`, or `./temp_sensor /path/to/w1_slave` for a specific one. Without a path, it looks for the device again on every attempt, so a sensor that is missing at startup or reconnected later is picked up without a restart.
+
+- **Each read:** the file is opened fresh. Both lines must be complete. Line 1 must end with the driver's CRC status `YES`. Line 2's `t=` must be a whole integer in millidegrees Celsius (`t=4250` is 4.250 °C).
+- **Retry:** if a read fails, the reader retries once right away (the kernel read already waits about 750 ms for the conversion). If the retry also fails, the cycle is reported as `unavailable` with the reason. The reader does not keep the last value, so it cannot show it as current.
+- **Output:** for now it writes to stdout only, one timestamped line per cycle about every 2 seconds (`temp: 4.250 C` or `temp: unavailable (<reason>)`). Retry notices and the shutdown message go to stderr. The simulated build (`temp_sensor_sim`) labels every line `temp-sim`.
+- **Pending:** sending temperature readings to the hub (the door protocol above may be reused), and the fridge-specific range check (proposed −30 to +50 °C, not applied until Nailah confirms it).
+
 ## 3. Failure-Mode Table
 
 We know that problems can happen while the device is running, so we made a plan for detecting and handling them.
@@ -95,7 +104,7 @@ We know that problems can happen while the device is running, so we made a plan 
 | Problem | Detection | Recovery |
 |---|---|---|
 | Door sensor issue | No state change over implausibly long window, or read returns invalid value | Mark status as "uncertain", keep running. Implemented for GPIO read errors only: the door reader reports `UNKNOWN` until 3 good samples agree. The long-window check is not implemented. A disconnected reed-switch wire is expected to read as `OPEN` with the pull-up (see §5), pending verification on the Pi |
-| Temperature sensor failure | Read returns error/timeout | Retry once, then mark reading unavailable |
+| Temperature sensor failure | Read returns error/timeout | Retry once, then mark reading unavailable. Implemented in the temp reader (see "Temperature reader" in §2): a file-open error, incomplete input, a CRC status other than `YES`, or an invalid `t=` value triggers one retry; if that also fails, it prints `unavailable` with the reason and never repeats the last value. Timeout detection is pending: reads block until the kernel returns, with no time limit. Tested in simulation only; physical disconnect pending on the Pi |
 | Sensor process crashes | Supervisor's waitpid detects exit | Supervisor restarts the process |
 | Hub stops receiving data | Missing updates past expected interval (door heartbeat about every 2 s) | Restart hub; door reader needs no reconnect (datagrams to the socket path) and resends current state within about 2 s |
 | Storage becomes full | fwrite/fsync returns error | Stop logging that stream, alert via interface |
