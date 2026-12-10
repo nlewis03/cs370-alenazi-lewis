@@ -28,7 +28,7 @@ static ssize_t read_fully(int fd, void *buf, size_t count)
             if (errno == EINTR) {
                 continue;
             }
-            return -1
+            return -1;
         }
         if (n == 0) {
             break; //EOF
@@ -202,7 +202,7 @@ int storage_flush(void)
             }
             return -1;
         }
-        written += (size-t) n;
+        written += (size_t) n;
     }
     write_buffer_used = 0;
 
