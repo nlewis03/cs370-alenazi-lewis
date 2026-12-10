@@ -11,11 +11,14 @@
 
 // temp.c - DS18B20 temperature sensor capture (1-Wire via sysfs)
 //
-// Planning skeleton only - no implementation yet. Fill in each section
-// below. Mirror door_sensor.c's overall shape (signal handling, timestamped
-// printing, main loop) where it makes sense, but the sensor I/O itself is
-// sysfs file reads, not gpiod calls, so most of door_sensor.c's gpiod setup
-// doesn't carry over.
+// Reads the DS18B20 every POLL_INTERVAL_SECONDS from its w1_slave file
+// (auto-discovered 28-* device, or a path given on the command line),
+// checks CRC and plausibility, retries once, then reports the reading or
+// "unavailable" with a reason. Optionally sends each result to the hub
+// (--hub PATH). Built with -DTEMP_SIM, it reads fixture paths from stdin
+// instead and tags output "temp-sim". Same overall shape as door_sensor.c
+// (signal handling, timestamped printing, main loop); sensor I/O is sysfs
+// file reads, not gpiod. Not yet run on the Pi against the real sensor.
 
 // ---------------------------------------------------------------------------
 // 1. Includes (started above - add to this list as needed)
@@ -114,7 +117,7 @@ static int read_temp(const char *path, long *millideg, char *why, size_t why_siz
 {
     FILE *fp =fopen(path, "r");
     if (fp == NULL) {
-        snprintf(why, why_size, "cannot open %s: %s", path, sterror(errno));
+        snprintf(why, why_size, "cannot open %s: %s", path, strerror(errno));
         return TEMP_FAIL; // file couldn't be opened, implies sensor disconnected or path is wrong
     }
 
@@ -123,7 +126,7 @@ static int read_temp(const char *path, long *millideg, char *why, size_t why_siz
     int got_lines = fgets(line1, sizeof(line1), fp) != NULL &&
                     fgets(line2, sizeof(line2), fp) != NULL;
     
-    fclose(fp); // closed every attempt, the next read is a new convo
+    fclose(fp); // closed every attempt, the next read is a new conversion
 
     if (!got_lines) {
         snprintf(why, why_size, "w1_slave did not have two lines");
@@ -131,13 +134,13 @@ static int read_temp(const char *path, long *millideg, char *why, size_t why_siz
     }
 
     if (strstr(line1, "YES") == NULL) {
-        snprintf(why, why_size, "CRC check did not pass"  )
+        snprintf(why, why_size, "CRC check did not pass");
         return TEMP_FAIL;
     }
 
     char *t_pos = strstr(line2, "t=");
     if (t_pos == NULL) {
-        snprintf(why, why_size, "no t= value on line 2")
+        snprintf(why, why_size, "no t= value on line 2");
         return TEMP_FAIL;
     }
 
@@ -177,7 +180,7 @@ static int read_temp(const char *path, long *millideg, char *why, size_t why_siz
 static int plausible(long millideg, char *why, size_t why_size)
 {
     if (millideg < TEMP_MIN_MILLIDEG || millideg > TEMP_MAX_MILLIDEG) {
-        snprintf(why, why_size
+        snprintf(why, why_size, 
                 "implausible reading %.3f C (outside of %.0f..%.0f C)",
                 millideg / 1000.0,
                 TEMP_MIN_MILLIDEG / 1000.0, TEMP_MAX_MILLIDEG / 1000.0);
@@ -216,7 +219,7 @@ static int take_attempt(const char *explicit_path, long *millideg,
 #endif
 
     int result = read_temp(path, millideg, why, why_size);
-    if (result = read_temp(path, millideg, why, why_size)) {
+    if (result == TEMP_OK && !plausible(*millideg, why, why_size)) {
         return TEMP_FAIL;
     }
     return result;
@@ -258,7 +261,7 @@ static int hub_open(const char *path)
 {
     size_t len = strlen(path);
 
-    if (len >= sizeof(hub_addr.sunpath)) {
+    if (len >= sizeof(hub_addr.sun_path)) {
         fprintf(stderr, "%s: hub socket path too long: %s\n", SOURCE_NAME, path);
         return -1;
     }
@@ -303,7 +306,7 @@ static void hub_send(int available, long millideg)
         hub_last_errno = err;
                 
     }
-    else if (hub_failing = 1) {
+    else if (hub_failing) {
         fprintf(stderr, "%s: hub reachable again\n", SOURCE_NAME);
         hub_failing = 0; 
     }
