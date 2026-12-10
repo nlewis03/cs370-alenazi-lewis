@@ -17,6 +17,109 @@ static int log_fd = -1;
 static unsigned char write_buffer[WRITE_BUFFER_SIZE];
 static size_t write_buffer_used = 0;
 
+static ssize_t read_fully(int fd, void *buf, size_t count)
+{
+    size_t total = 0;
+    unsigned char *p = buf;
+
+    while (total < count) {
+        ssize_t n = read(fd, p + total, count - total);
+        if (n<0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            return -1
+        }
+        if (n == 0) {
+            break; //EOF
+        }
+        total += (size_t)n;
+    }
+    return (ssize_t)total;
+}
+
+static uint32_t checksum(const struct record_header *header, const char *payload) {
+    uint32_t hash = 2166136261u;
+    const unsigned char *bytes;
+
+    bytes = (const unsigned char *)&header->timestamp;
+    for (size_t i = 0; i < sizeof(header->timestamp); i++) {
+        hash ^= bytes[i];
+        hash *= 16777619u;
+    }
+
+    hash ^= header->sensor;
+    hash *= 16777619u;
+
+    bytes = (const unsigned char *)&header->length;
+    for (size_t i = 0; i < sizeof(header->length); i++) {
+        hash ^= bytes[i];
+        hash *= 16777619u;
+    }
+
+    for (uint16_t i = 0; i < header->length; i++) {
+        hash ^= (unsigned char)payload[i];
+        hash *= 16777619u;
+    }
+
+    return hash;
+}
+
+// Reads every record in log_fd from the start, stopping at the first one
+// that's incomplete (cut off mid-write) or corrupted (checksum doesn't
+// match). Truncates the file right there, everything before it is kept
+static int validate_log(void)
+{
+    off_t file_size = lseek(log_fd, 0, SEEK_END);
+    if (file_size < 0 || lseek(log_fd, 0, SEEK_SET) < 0) {
+        return -1;
+    }
+
+    off_t good_end = 0;
+    for (;;) {
+        struct record_header header;
+        ssize_t n = read_fully(log_fd, &header, sizeof(header));
+        if (n < 0) {
+            return -1;
+        }
+        if (n < (ssize_t)sizeof(header)) {
+            break;   // incomplete trailing header
+        }
+        if (header.length > MAX_PAYLOAD) {
+            break;   // not a size we'd ever actually write - corrupt
+        }
+
+        char payload[MAX_PAYLOAD];
+        n = read_fully(log_fd, payload, header.length);
+        if (n < 0) {
+            return -1;
+        }
+        if (n < (ssize_t)header.length) {
+            break;   // incomplete trailing payload
+        }
+
+        if (checksum(&header, payload) != header.checksum) {
+            break;   // corrupted record
+        }
+
+        good_end += (off_t)(sizeof(header) + header.length);
+    }
+
+    if (good_end < file_size) {
+        fprintf(stderr,
+                "storage: log had %lld trailing incomplete/corrupted byte(s) "
+                "after offset %lld - truncating; every record before that "
+                "is kept\n",
+                (long long)(file_size - good_end), (long long)good_end);
+        if (ftruncate(log_fd, good_end) != 0) {
+            return -1;
+        }
+    }
+
+    return lseek(log_fd, 0, SEEK_END) < 0 ? -1 : 0;
+}
+
+
 // Open the log, keep valid records, truncate an incomplete trailing record.
 int storage_open(const char *path)
 {
@@ -90,7 +193,7 @@ int storage_flush(void)
         return 0;
     }
 
-    size _t written = 0;
+    size_t written = 0;
     while (written < write_buffer_used) {
         ssize_t n = write(log_fd, write_buffer + written, write_buffer_used - written);
         if (n < 0) {
