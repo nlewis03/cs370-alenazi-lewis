@@ -129,7 +129,7 @@ int storage_open(const char *path)
     }
     write_buffer_used = 0;
 
-    int fd = open(path, O_RDWR | O_CREAT, 0644);
+    int fd = open(path, O_RDWR | O_CREAT | O_APPEND, 0644);
     if (fd < 0) {
         return -1;
     }

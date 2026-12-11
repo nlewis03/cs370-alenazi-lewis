@@ -1,0 +1,25 @@
+# Individual Reflection – Nailah Lewis
+
+My side of the fridge monitor was the temperature reader (`src/capture/temp.c`), the storage layer (`src/store/`), the supervisor (`src/supervisor/`), the text interface (`src/interface/`), the top-level Makefile, and the hardware. Abdulrahman owned the door sensor and the hub. Looking back, the project went in two very different phases. In late October I set up the repo, CLAUDE.md, the Makefile and the temp.c plan. Most of the implementation then happened in a compressed stretch from December 8 to December 10, which shaped almost every decision I made about how to use Claude.
+
+## Where Claude worked well
+
+Claude was most useful when I asked it why, not just what. When the temp.c skeleton used `volatile sig_atomic_t` for the shutdown flag, I asked why I shouldn't just use an `int`, because I didn't want to overcomplicate the program. The answer (the compiler can cache a plain variable in a register and never see the signal handler change it, and `sig_atomic_t` can't be half-written when a signal lands) convinced me to keep it, and now I can explain it myself. The same was true for scanning `/sys/bus/w1/devices` for a `28-` entry instead of taking a path argument. Claude pointed out that "use the first match" silently picks the wrong sensor if a second probe is ever added, and that exiting when no sensor is found would make the supervisor restart-loop the process.
+
+It was also good at the mechanical checks I asked for over and over: "review for clerical errors." Those reviews caught a `size _t` / `size-t` typo pair in `storage.c`, a missing `O_APPEND` that would have let the first write overwrite existing records, and a `log_event()` body in `supervisor.c` that was a copy-paste of `start_child()`. The final full rebuild (`make -B`) found a real Makefile bug: the hub rule compiled only `$<`, so `storage.c` never got linked. Running Abdulrahman's hub end-to-end test against my integrated build then failed 6 of 15 checks, and the cause turned out to be one stray space before `\n` in my temp message format. One character, and the hub rejected every temperature message as malformed.
+
+## Where it didn't
+
+The biggest recurring problem was Claude working from an old copy of a file. Once in October and twice in December it reported errors I had already fixed, or overwrote my edits, because my editor hadn't saved or Claude hadn't re-read the file. I eventually asked it how to stop this from happening, and it saved a rule to re-read files before reporting on them. I also learned to save before every request.
+
+The second problem was scope. I kept asking for an "outline" and getting full implementations. For `storage.h`, `storage.c` and `supervisor.c` I wanted signatures with empty bodies so that I would write the logic, and I had to correct this several times, at one point more sharply than I needed to at 4am. Being explicit early ("DON'T simply write all of the code for me") worked better than correcting afterward.
+
+I also caught design choices I disagreed with. Claude's storage header took `const void *payload` plus a length, which can store arbitrary bytes. Every payload in this system is text, so I changed it to a null-terminated `const char *` and let `storage_append` compute the length. When I suggested wrapping the callback in `storage_for_each` with `if (fn != NULL)`, Claude argued for a check at the top that returns an error instead, since my version would read the whole log, do nothing, and report success. I agreed and took that version.
+
+Outside of Claude Code, I used regular Claude chat for planning, walking through the temp.c steps, and git help (merge conflicts, rebasing commit messages). Those conversations don't produce `.jsonl` transcripts, so the transcripts in `nailah/transcripts/` only show part of how I used AI. I also learned that Claude would sometimes state a course requirement as fact when it was really an inference, so I started checking the spec directly before acting on anything about deliverables.
+
+## Teamwork and what I'd change
+
+The clearest example of reviewing each other's work was Abdulrahman's hub. When my interface was done, I realized the hub never wrote anything to storage, so the "latest logged" views would always be empty. I added storage to his hub without changing his parsing or rejection logic. I made it optional so his tests still ran as written, and I made sure a failed write leaves the hub running instead of taking both sensor streams down. His end-to-end test then caught my integration bug, which is the review process working in both directions.
+
+If I did this again, I would start the implementation weeks earlier. The hardware (DS18B20, Pi setup, SD card) came together late, so nearly all testing was simulated on a Mac and the 48-hour soak could not finish before the original deadline. I would also copy my Claude Code transcripts out at every milestone. Claude Code deletes them after 30 days, so my October transcript only survived because I had already committed it.

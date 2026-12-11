@@ -230,6 +230,9 @@ static const char *handle_message(char *msg)
         if (storage_append(stype, event_time, text) != 0)
             fprintf(stderr, "hub: storage_append failed (%s); continuing\n",
                     strerror(errno));
+        else if (storage_flush() != 0)
+            fprintf(stderr, "hub: storage_flush failed (%s); continuing\n",
+                    strerror(errno));
     }
 
     print_event(source, seq, text);
