@@ -292,7 +292,7 @@ static void hub_send(int available, long millideg)
     }
 
     char msg[96];
-    int len = snprintf(msg, sizeof(msg), "v1 %s %lu %lld %s reading \n", 
+    int len = snprintf(msg, sizeof(msg), "v1 %s %lu %lld %s reading\n",
                         SOURCE_NAME, ++hub_seq, (long long)time(NULL), value);
     if (sendto(hub_fd, msg, (size_t)len, MSG_DONTWAIT,
                 (struct sockaddr *)&hub_addr, sizeof(hub_addr)) < 0) {

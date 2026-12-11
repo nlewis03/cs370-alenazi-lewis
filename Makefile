@@ -28,7 +28,7 @@ temp_sensor_sim: src/capture/temp.c
 # Shared hub: receives door and temp protocol v1 datagrams on one Unix
 # datagram socket (sensor integration). No extra libraries.
 hub: src/hub/hub.c src/store/storage.c
-	$(CC) $(CFLAGS) -o $@ $<
+	$(CC) $(CFLAGS) -o $@ $^
 
 supervisor: src/supervisor/supervisor.c src/store/storage.c
 	$(CC) $(CFLAGS) -o $@ $^
