@@ -10,6 +10,8 @@
 #include <sys/stat.h>
 #include <sys/un.h>
 
+#include "../store/storage.h"
+
 /*
  * hub.c - first shared hub for the fridge monitor (sensor integration).
  *
@@ -30,6 +32,7 @@
  */
 
 static volatile sig_atomic_t running = 1;
+static int have_storage = 0;
 
 static void stop_program(int signal_number)
 {
@@ -194,6 +197,7 @@ static const char *handle_message(char *msg)
         return "seq and unix_time must be whole numbers";
 
     char text[64];
+    enum sensor_type stype;
 
     if (one_of(source, "door", "door-sim", NULL)) {
         if (!one_of(value, "CLOSED", "OPEN", "UNKNOWN"))
@@ -219,6 +223,13 @@ static const char *handle_message(char *msg)
         return "unknown source";
     }
 
+    if (have_storage) {
+        uint64_t event_time = (uint64_t)strtoull(sent, NULL, 10);
+        if (storage_append(stype, event_time, text) != 0)
+            fprintf(stderr, "hub: storage_append failed (%s); continuing\n",
+                    strerror(errno));
+    }
+
     print_event(source, seq, text);
     return NULL;
 }
@@ -229,9 +240,21 @@ static const char *handle_message(char *msg)
 
 int main(int argc, char *argv[])
 {
-    if (argc != 2) {
-        fprintf(stderr, "Usage: %s /path/to/hub.sock\n", argv[0]);
+    if (argc != 2 && argc != 3) {
+        fprintf(stderr, "Usage: %s /path/to/hub.sock [/path/to/storage.log]\n", argv[0]);
+        argv[0];
         return 1;
+    }
+
+    if (argc == 3) {
+        if (storage_open(argv[2]) == 0) {
+            have_storage = 1;
+        } else {
+            fprintf(stderr,
+                    "hub: could not open storage log %s: %s "
+                    "(continuing without storage)\n",
+                    argv[2], strerror(errno));
+        }
     }
 
     const char *path = argv[1];
@@ -302,6 +325,7 @@ int main(int argc, char *argv[])
     }
 
     close(fd);
+    storage_close();
 
     struct stat now;
     if (have_ours && lstat(path, &now) == 0 &&
