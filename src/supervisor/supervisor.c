@@ -137,13 +137,16 @@ void stop_children(void)
 // Start the children, then wait for exits and restart until stopped.
 int main(int argc, char *argv[])
 {
-    if (argc != 2) {
-        fprintf(stderr, "Usage: %s /path/to/storage.log\n", argv[0]);
+    if (argc != 3) {
+        fprintf(stderr, "Usage: %s /path/to/storage.log /path/to/hub.sock\n", argv[0]);
         return 1;
     }
 
-    if (storage_open(argv[1]) != 0) {
-        fprintf(stderr, "supervisor: could not open storage log %s\n", argv[1]);
+    char *storage_path = argv[1];
+    char *hub_sock = argv[2];
+
+    if (storage_open(storage_path) != 0) {
+        fprintf(stderr, "supervisor: could not open storage log %s\n", storage_path);
         return 1;
     }
 
@@ -154,9 +157,16 @@ int main(int argc, char *argv[])
     sigaction(SIGINT, &sa, NULL);
     sigaction(SIGTERM, &sa, NULL);
 
-    static char *door_argv[] = { (char *)"./door_sensor", (char *)"/dev/gpiochip0", (char *)"17", NULL };
-    static char *temp_argv[] = { (char *)"./temp_sensor", NULL };
+    // Same combined log for the hub (door/temp readings) and the
+    // supervisor (crash/restart events): one file, one source of truth.
+    char *hub_argv[] = { (char *)"./hub", hub_sock, storage_path, NULL };
+    char *door_argv[] = { (char *)"./door_sensor", (char *)"/dev/gpiochip0", (char *)"17", hub_sock, NULL };
+    char *temp_argv[] = { (char *)"./temp_sensor", (char *)"--hub", hub_sock, NULL };
 
+    // Hub first, so its socket is bound before door/temp try to send to
+    // it. Sends before that point aren't lost silently either way - both
+    // readers log a warning and keep running without the hub.
+    children[num_children++] = (child_t){ "hub", "./hub", hub_argv, -1, 0, 0 };
     children[num_children++] = (child_t){ "door", "./door_sensor", door_argv, -1, 0, 0 };
     children[num_children++] = (child_t){ "temp", "./temp_sensor", temp_argv, -1, 0, 0 };
 
@@ -164,6 +174,8 @@ int main(int argc, char *argv[])
         children[i].pid = start_child(children[i].path, children[i].argv);
         children[i].last_start = time(NULL);
         fprintf(stderr, "supervisor: started %s (pid %d)\n", children[i].name, (int)children[i].pid);
+        if (i == 0)
+            usleep(150000);   // give the hub a moment to bind its socket
     }
 
     while (running) {
