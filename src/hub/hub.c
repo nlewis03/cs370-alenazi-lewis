@@ -205,6 +205,7 @@ static const char *handle_message(char *msg)
         if (!one_of(kind, "change", "heartbeat", NULL))
             return "bad door kind";
         snprintf(text, sizeof(text), "%s %s", value, kind);
+        stype = SENSOR_DOOR;
     } else if (one_of(source, "temp", "temp-sim", NULL)) {
         if (strcmp(kind, "reading") != 0)
             return "bad temp kind";
@@ -219,6 +220,7 @@ static const char *handle_message(char *msg)
                 return "temp value out of range";
             snprintf(text, sizeof(text), "%.3f C", millideg / 1000.0);
         }
+        stype = SENSOR_TEMP;
     } else {
         return "unknown source";
     }
@@ -241,8 +243,8 @@ static const char *handle_message(char *msg)
 int main(int argc, char *argv[])
 {
     if (argc != 2 && argc != 3) {
-        fprintf(stderr, "Usage: %s /path/to/hub.sock [/path/to/storage.log]\n", argv[0]);
-        argv[0];
+        fprintf(stderr, "Usage: %s /path/to/hub.sock [/path/to/storage.log]\n",
+                argv[0]);
         return 1;
     }
 
